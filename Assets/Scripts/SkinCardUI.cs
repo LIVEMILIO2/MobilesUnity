@@ -28,12 +28,12 @@ public class SkinCardUI : MonoBehaviour
         skinName.text = skin.name;
         price.text = skin.price + " monedas";
 
-        var sprite = Resources.Load<Sprite>("Skins/" + skinData.img);
+        var sprite = Resources.Load<Sprite>("Skins/" + skin.img);
 
         if (sprite != null)
             skinImage.sprite = sprite;
         else
-            Debug.LogError("No se encontro la imagen: " + skinData.img);
+            Debug.LogError("No se encontro la imagen: " + skin.img);
 
         buyButton.onClick.RemoveAllListeners();
         buyButton.onClick.AddListener(OnBuyClicked);
@@ -76,9 +76,18 @@ public class SkinCardUI : MonoBehaviour
         StoreManager.Instance.TryPurchasedSkin(skin.id, (success, message) =>
         {
             Debug.Log("[SkinCardUI] " + message);
-            // no hace falta actualizar el boton a mano: comprar cambia las
-            // monedas y "purchased" en Firebase, y eso hace que
-            // SkinStoreManager vuelva a dibujar toda la tienda
+
+            if (!success)
+            {
+                // si fallo (sin saldo, sin sesion, error de permisos, etc.)
+                // el boton no debe quedar trabado: volvemos a calcular su
+                // estado real y mostramos el motivo un momento.
+                RefreshButtonState();
+                if (buyButtonLabel != null) buyButtonLabel.text = message;
+            }
+            // si tuvo exito no hace falta tocar el boton a mano: comprar
+            // cambia las monedas y "purchased" en Firebase, y eso hace que
+            // StoreManager vuelva a dibujar toda la tienda
         });
     }
 }

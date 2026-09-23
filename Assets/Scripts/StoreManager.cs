@@ -5,9 +5,7 @@ using Firebase.Extensions;
 using System.Collections.Generic;
 using TMPro;
 using Firebase.Auth;
-using UnityEngine.UIElements;
 using System;
-using static UnityEngine.Rendering.GPUSort;
 
 public class StoreManager : MonoBehaviour
 {
@@ -21,15 +19,34 @@ public class StoreManager : MonoBehaviour
 
     private readonly Dictionary<string, SkinData> currentSkins = new Dictionary<string, SkinData>();
     private readonly HashSet<string> purchasedSkinsIDs = new HashSet<string>();
-    public static StoreManager Instance { get; private set; }  
+    public static StoreManager Instance { get; private set; }
 
-    public int currentCoins {  get; private set; }
+    public int currentCoins { get; private set; }
 
     private string uid; //Si no hay sesion iniciada, es null
     public bool HasUser => uid != null;
+
+    // Se dispara cada vez que cambia la lista de skins compradas
+    // (login, logout o una compra nueva). Lo usan la pantalla de
+    // "objetos comprados" y el controlador que pone/quita el modelo 3D.
+    public event Action OnPurchasedListChanged;
+
+    // Devuelve los datos completos (nombre, precio, imagen...) de cada
+    // skin que el usuario actual ya compro.
+    public IEnumerable<SkinData> GetPurchasedSkins()
+    {
+        foreach (var id in purchasedSkinsIDs)
+        {
+            if (currentSkins.TryGetValue(id, out var skin))
+                yield return skin;
+        }
+    }
+
+    // Para el efecto 3D: solo nos importa si tiene o no una skin puntual.
+    public bool OwnsSkin(string skinID) => purchasedSkinsIDs.Contains(skinID);
     private void Awake()
     {
-        if(Instance == null)
+        if (Instance != null)
         {
             Destroy(gameObject);
             return;
@@ -43,7 +60,7 @@ public class StoreManager : MonoBehaviour
         {
             if (task.Result != DependencyStatus.Available)
             {
-                Debug.LogError("Firebase error: " +  task.Result);
+                Debug.LogError("Firebase error: " + task.Result);
                 return;
             }
             dbRoot = FirebaseDatabase.DefaultInstance.RootReference;
@@ -55,13 +72,14 @@ public class StoreManager : MonoBehaviour
 
     private void WaitForAuthManager()
     {
-        if (AuthManager.Instance == null)
+        if (AuthManager.Instance != null)
         {
             AuthManager.Instance.OnLoginStateChanged += OnloginStateChanged;
             OnloginStateChanged(AuthManager.Instance.CurrentUser);
-        } else
+        }
+        else
         {
-            Invoke(nameof(WaitForAuthManager),0.1f);
+            Invoke(nameof(WaitForAuthManager), 0.1f);
         }
     }
 
@@ -75,8 +93,10 @@ public class StoreManager : MonoBehaviour
         currentCoins = 0;
         UpdateCoinsText();
 
-        if(uid == null){
+        if (uid == null)
+        {
             RedrawCards();
+            OnPurchasedListChanged?.Invoke();
             return;
         }
 
@@ -91,13 +111,13 @@ public class StoreManager : MonoBehaviour
 
         coinsRef.ValueChanged += OnCoinsChanged;
         purchasedRef.ValueChanged += OnPurchasedChanged;
-            
+
     }
-    
+
 
     private void DetachPlayerListeners()
     {
-        if(dbRoot == null || uid == null) return;
+        if (dbRoot == null || uid == null) return;
 
         dbRoot.Child("users").Child(uid).Child("coins").ValueChanged -= OnCoinsChanged;
         dbRoot.Child("users").Child(uid).Child("purchased").ValueChanged -= OnPurchasedChanged;
@@ -112,24 +132,26 @@ public class StoreManager : MonoBehaviour
         }
 
         purchasedSkinsIDs.Clear();
-        if(args.Snapshot != null)
+        if (args.Snapshot != null)
         {
-            foreach(var item in args.Snapshot.Children)
+            foreach (var item in args.Snapshot.Children)
                 purchasedSkinsIDs.Add(item.Key);
         }
 
         RedrawCards();
+        OnPurchasedListChanged?.Invoke();
     }
 
     private void OnCoinsChanged(object sender, ValueChangedEventArgs args)
     {
-        if(args.DatabaseError != null){
+        if (args.DatabaseError != null)
+        {
             Debug.Log("Error leyendo monedas: " + args.DatabaseError.Message);
             return;
         }
         int coins = 0;
         if (args.Snapshot != null && args.Snapshot.Exists)
-            int.TryParse(args.Snapshot.Value.ToString(), out coins); 
+            int.TryParse(args.Snapshot.Value.ToString(), out coins);
 
         currentCoins = coins;
         UpdateCoinsText();
@@ -138,14 +160,14 @@ public class StoreManager : MonoBehaviour
 
     private void UpdateCoinsText()
     {
-        if(coinText != null) coinText.text = "Monedas: " + currentCoins;
+        if (coinText != null) coinText.text = "Monedas: " + currentCoins;
     }
 
     private void RedrawCards()
     {
-        if(contentParent == null|| cardPrefab == null) return;
+        if (contentParent == null || cardPrefab == null) return;
 
-        foreach(Transform child in contentParent)
+        foreach (Transform child in contentParent)
             Destroy(child.gameObject);
 
         foreach (var skin in currentSkins.Values)
@@ -158,24 +180,24 @@ public class StoreManager : MonoBehaviour
 
     private void OnSkinsChanged(object sender, ValueChangedEventArgs args)
     {
-        if(args.DatabaseError != null)
+        if (args.DatabaseError != null)
         {
-            Debug.LogError("Error leyendo"+args.DatabaseError);
+            Debug.LogError("Error leyendo" + args.DatabaseError);
             return;
         }
-        
+
         currentSkins.Clear();
         if (args.Snapshot == null) return;
 
-        foreach(var child in args.Snapshot.Children)
+        foreach (var child in args.Snapshot.Children)
         {
-            if(child.Value is IDictionary<string, object> dict)
+            if (child.Value is IDictionary<string, object> dict)
             {
                 var skin = SkinData.FromDictionary(child.Key, dict);
                 currentSkins[skin.id] = skin;
             }
         }
-        
+
         RedrawCards();
 
     }
@@ -189,7 +211,7 @@ public class StoreManager : MonoBehaviour
             return;
         }
 
-        if(!currentSkins.TryGetValue(skinID, out var skin))
+        if (!currentSkins.TryGetValue(skinID, out var skin))
         {
             onComplete?.Invoke(false, "Skin ya no disponible");
             return;
@@ -213,9 +235,18 @@ public class StoreManager : MonoBehaviour
             return TransactionResult.Success(MutableData);
         }).ContinueWithOnMainThread(task =>
         {
-            if (task.IsFaulted || task.IsCanceled)
+            if (task.IsCanceled)
             {
+                // esto pasa cuando la transaccion devolvio Abort() por falta de saldo
                 onComplete?.Invoke(false, "No hay monedas suficientes.");
+                return;
+            }
+
+            if (task.IsFaulted)
+            {
+                // esto es otra cosa: reglas de Firebase, sin conexion, etc.
+                Debug.LogError("Error comprando skin: " + task.Exception);
+                onComplete?.Invoke(false, "Error al comprar, revisa las reglas de Firebase o tu conexion.");
                 return;
             }
 
@@ -227,7 +258,7 @@ public class StoreManager : MonoBehaviour
     }
     private void OnDestroy()
     {
-        if(dbRoot != null)
+        if (dbRoot != null)
             dbRoot.Child("skins").ValueChanged -= OnSkinsChanged;
     }
 
